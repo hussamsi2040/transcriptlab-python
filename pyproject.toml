@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "transcriptlab"
+version = "0.1.0"
+description = "Official Python client for the TranscriptLab API — YouTube transcripts, media transcription, search, and batch jobs."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "TranscriptLab"}]
+keywords = ["transcriptlab", "youtube", "transcript", "captions", "subtitles", "speech-to-text", "api-client"]
+dependencies = ["httpx>=0.24,<1.0"]
+
+[project.urls]
+Homepage = "https://transcriptlab.dev"
+Documentation = "https://transcriptlab.dev/docs"
+Repository = "https://github.com/hussamsi2040/transcriptlab-python"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+transcriptlab = ["py.typed"]
