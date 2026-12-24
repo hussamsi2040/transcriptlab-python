@@ -354,6 +354,82 @@ class WebhookTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_webhook("{}", "t=%d,v1=%s" % (int(time.time()), "0" * 64), "secret")
 
+    def test_get_comments_polls_and_omits_refresh_on_delivery(self):
+        calls = []
+        doc = {
+            "v": 1,
+            "kind": "comments",
+            "video_id": "dQw4w9WgXcQ",
+            "summary": {"comments": 1, "pages": 1, "truncated": False},
+            "comments": [{"position": 1, "id": "c1", "reply_count": 0}],
+        }
+
+        def handler(request):
+            body = json.loads(request.content.decode("utf-8")) if request.content else None
+            calls.append((request.method, request.url.path, body, request.headers.get("Idempotency-Key")))
+            if len(calls) == 1:
+                return httpx.Response(202, json={"id": "job_c1", "type": "comments", "status": "queued", "state": "waiting", "terminal": False})
+            if len(calls) == 2:
+                return httpx.Response(200, json={"id": "job_c1", "type": "comments", "status": "succeeded", "state": "done", "terminal": True})
+            return httpx.Response(200, json=doc)
+
+        client = client_with_handler(handler)
+        result = client.get_comments(
+            "https://youtu.be/dQw4w9WgXcQ",
+            max=25,
+            sort="top",
+            include_replies=False,
+            refresh=True,
+            idempotency_key="idem-c1",
+            poll_interval=0.0,
+        )
+        self.assertEqual(result["comments"][0]["id"], "c1")
+        self.assertEqual(calls[0][1], "/v1/tools/comments")
+        self.assertEqual(calls[0][2]["refresh"], True)
+        self.assertEqual(calls[0][3], "idem-c1")
+        self.assertEqual(calls[1][1], "/v1/jobs/job_c1")
+        self.assertNotIn("refresh", calls[2][2])
+
+    def test_get_comments_csv_returns_text(self):
+        csv_body = "position,id,parent_id,author,author_id,verified,text,published,like_count,reply_count\n"
+        client = client_with_handler(lambda request: httpx.Response(200, text=csv_body, headers={"Content-Type": "text/csv"}))
+        self.assertEqual(client.get_comments("dQw4w9WgXcQ", format="csv"), csv_body)
+
+    def test_get_comments_csv_polls_json_202_then_returns_text(self):
+        csv_body = "position,id,parent_id,author,author_id,verified,text,published,like_count,reply_count\n"
+        calls = []
+
+        def handler(request):
+            calls.append(request.url.path)
+            if len(calls) == 1:
+                return httpx.Response(202, json={"id": "job_csv1", "type": "comments", "status": "queued", "state": "waiting", "terminal": False})
+            if len(calls) == 2:
+                return httpx.Response(200, json={"id": "job_csv1", "type": "comments", "status": "succeeded", "state": "done", "terminal": True})
+            return httpx.Response(200, text=csv_body, headers={"Content-Type": "text/csv"})
+
+        client = client_with_handler(handler)
+        self.assertEqual(client.get_comments("dQw4w9WgXcQ", format="csv", poll_interval=0.0), csv_body)
+        self.assertEqual(calls[1], "/v1/jobs/job_csv1")
+
+    def test_export_comments_polls_and_returns_csv_summary(self):
+        calls = []
+        summary = {"video_id": "dQw4w9WgXcQ", "total": 45, "truncated_by_cap": True, "csv": "https://r2.test/export.csv"}
+
+        def handler(request):
+            body = json.loads(request.content.decode("utf-8")) if request.content else None
+            calls.append((request.method, request.url.path, body))
+            if len(calls) == 1:
+                return httpx.Response(202, json={"id": "job_e1", "type": "comments_export", "status": "queued", "state": "waiting", "terminal": False})
+            if len(calls) == 2:
+                return httpx.Response(200, json={"id": "job_e1", "type": "comments_export", "status": "succeeded", "state": "done", "terminal": True})
+            return httpx.Response(200, json=summary)
+
+        client = client_with_handler(handler)
+        out = client.export_comments("dQw4w9WgXcQ", sort="top", max_total=45, poll_interval=0.0)
+        self.assertEqual(out["csv"], "https://r2.test/export.csv")
+        self.assertEqual(calls[0][1], "/v1/tools/comments/export")
+        self.assertEqual(calls[0][2], {"video_id": "dQw4w9WgXcQ", "sort": "top", "max_total": 45})
+
 
 if __name__ == "__main__":
     unittest.main()

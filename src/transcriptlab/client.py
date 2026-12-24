@@ -14,6 +14,7 @@ import httpx
 from .errors import (
     NetworkError,
     StillProcessingError,
+    TranscriptLabError,
     TranscriptUnavailableError,
     api_error,
 )
@@ -602,6 +603,104 @@ class TranscriptLab:
             if not page.get("has_more") or not page.get("next_cursor"):
                 return
             cursor = page["next_cursor"]
+
+    # ------------------------------------------------------------------
+    # YouTube comments
+    # ------------------------------------------------------------------
+
+    def get_comments(
+        self,
+        url_or_id,
+        *,
+        max=None,
+        sort=None,
+        include_replies=None,
+        refresh=None,
+        format="json",
+        idempotency_key=None,
+        wait=None,
+        poll_interval=2.0,
+    ):
+        """Fetch up to 1,000 YouTube comments (JSON dict or CSV string).
+
+        On a cache miss (202), waits for the job to finish and repeats the POST
+        without ``refresh`` so the newly cached document is returned.
+        """
+        video_id = video_id_from_input(url_or_id)
+        target = {"video_id": video_id} if video_id is not None else {"url": str(url_or_id)}
+
+        def make_body(refresh_value):
+            return _drop_none(
+                {
+                    **target,
+                    "max": max,
+                    "sort": sort,
+                    "include_replies": include_replies,
+                    "refresh": refresh_value,
+                    "format": format,
+                }
+            )
+
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key is not None else None
+        response_format = "text" if format == "csv" else "json"
+        status, _, payload = self._request(
+            "POST",
+            "/v1/tools/comments",
+            json_body=make_body(refresh),
+            headers=headers,
+            format=response_format,
+        )
+        if status != 202:
+            return payload
+        job_payload = json.loads(payload) if isinstance(payload, str) else payload
+        job = self.wait_for_job(job_payload["id"], wait=wait, poll_interval=poll_interval)
+        if job.get("status") != "succeeded":
+            raise TranscriptLabError(
+                job.get("error") or ("Comments job %s ended with status %s" % (job.get("id"), job.get("status"))),
+                code=job.get("error_code") or "upstream_error",
+                status=502,
+            )
+        _, _, delivered = self._request(
+            "POST",
+            "/v1/tools/comments",
+            json_body=make_body(None),
+            format=response_format,
+        )
+        return delivered
+
+    def export_comments(
+        self,
+        url_or_id,
+        *,
+        sort=None,
+        max_total=None,
+        idempotency_key=None,
+        wait=None,
+        poll_interval=2.0,
+    ):
+        """Bulk export top-level YouTube comments (up to 1,000,000) to a presigned CSV URL."""
+        video_id = video_id_from_input(url_or_id)
+        target = {"video_id": video_id} if video_id is not None else {"url": str(url_or_id)}
+        body = _drop_none({**target, "sort": sort, "max_total": max_total})
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key is not None else None
+        status, _, payload = self._request(
+            "POST",
+            "/v1/tools/comments/export",
+            json_body=body,
+            headers=headers,
+        )
+        if status != 202:
+            return payload
+        job_payload = json.loads(payload) if isinstance(payload, str) else payload
+        job = self.wait_for_job(job_payload["id"], wait=wait, poll_interval=poll_interval)
+        if job.get("status") != "succeeded":
+            raise TranscriptLabError(
+                job.get("error") or ("Comments export job %s ended with status %s" % (job.get("id"), job.get("status"))),
+                code=job.get("error_code") or "upstream_error",
+                status=502,
+            )
+        _, _, delivered = self._request("POST", "/v1/tools/comments/export", json_body=body)
+        return delivered
 
     # ------------------------------------------------------------------
     # HTTP core
