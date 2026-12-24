@@ -652,7 +652,8 @@ class TranscriptLab:
         )
         if status != 202:
             return payload
-        job = self.wait_for_job(payload["id"], wait=wait, poll_interval=poll_interval)
+        job_payload = json.loads(payload) if isinstance(payload, str) else payload
+        job = self.wait_for_job(job_payload["id"], wait=wait, poll_interval=poll_interval)
         if job.get("status") != "succeeded":
             raise TranscriptLabError(
                 job.get("error") or ("Comments job %s ended with status %s" % (job.get("id"), job.get("status"))),
@@ -690,7 +691,8 @@ class TranscriptLab:
         )
         if status != 202:
             return payload
-        job = self.wait_for_job(payload["id"], wait=wait, poll_interval=poll_interval)
+        job_payload = json.loads(payload) if isinstance(payload, str) else payload
+        job = self.wait_for_job(job_payload["id"], wait=wait, poll_interval=poll_interval)
         if job.get("status") != "succeeded":
             raise TranscriptLabError(
                 job.get("error") or ("Comments export job %s ended with status %s" % (job.get("id"), job.get("status"))),

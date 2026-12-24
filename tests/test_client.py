@@ -395,6 +395,22 @@ class WebhookTests(unittest.TestCase):
         client = client_with_handler(lambda request: httpx.Response(200, text=csv_body, headers={"Content-Type": "text/csv"}))
         self.assertEqual(client.get_comments("dQw4w9WgXcQ", format="csv"), csv_body)
 
+    def test_get_comments_csv_polls_json_202_then_returns_text(self):
+        csv_body = "position,id,parent_id,author,author_id,verified,text,published,like_count,reply_count\n"
+        calls = []
+
+        def handler(request):
+            calls.append(request.url.path)
+            if len(calls) == 1:
+                return httpx.Response(202, json={"id": "job_csv1", "type": "comments", "status": "queued", "state": "waiting", "terminal": False})
+            if len(calls) == 2:
+                return httpx.Response(200, json={"id": "job_csv1", "type": "comments", "status": "succeeded", "state": "done", "terminal": True})
+            return httpx.Response(200, text=csv_body, headers={"Content-Type": "text/csv"})
+
+        client = client_with_handler(handler)
+        self.assertEqual(client.get_comments("dQw4w9WgXcQ", format="csv", poll_interval=0.0), csv_body)
+        self.assertEqual(calls[1], "/v1/jobs/job_csv1")
+
     def test_export_comments_polls_and_returns_csv_summary(self):
         calls = []
         summary = {"video_id": "dQw4w9WgXcQ", "total": 45, "truncated_by_cap": True, "csv": "https://r2.test/export.csv"}
